@@ -1,70 +1,117 @@
 import { useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, Html } from '@react-three/drei'
+import { EffectComposer, Bloom } from '@react-three/postprocessing'
 import * as THREE from 'three'
 import { buildCity } from './cityLayout'
 import { facadeFor } from './facade'
+import { accentFor, glowTexture } from './palette'
 
 /* ══════════════════════════════════════════════════════════════════
-   A cidade à noite, agora acesa.
-   Edifícios sólidos com janelas de pixel art — densidade de luz
-   ∝ métodos (prédio movimentado acende mais). Interfaces viram
-   torres de vidro translúcidas. No hover, o blueprint aparece:
-   um contorno wireframe envolve o prédio — a nossa assinatura.
+   A cidade à noite, agora acesa de verdade.
+   Luz real (lua fria + hemisfério + sombra) dá volume aos prédios —
+   cada face responde à luz, nada de caixa achatada colada na tela.
+   Janelas pixel art viram emissivas: brilham mesmo na sombra.
+   Cada quarteirão tem uma cor-assinatura (LED de contorno, plasma no
+   chão, avenidas) e o bloom estoura só o que já é luz — vidro, neon,
+   antena. No hover, o blueprint aparece: contorno wireframe branco,
+   a nossa assinatura.
    ══════════════════════════════════════════════════════════════════ */
 
 const INK = '#e8e6e1'
 const MUTED = '#83817b'
 const LINE = '#1c1c1b'
-const AMBER = '#ffbd2e'
 const ROOF = '#111116'
 const GLASS = '#2a3444'
+
+/* prédios altos ganham um recuo no topo — silhueta escalonada,
+   não caixa única */
+const capFor = b => (b.kind !== 'interface' && b.h > 4 ? b.h * 0.16 : 0)
 
 function Building({ b, maxMethods, mode, onHover, onSelect }) {
   const isGlass = b.kind === 'interface'
   const litRatio = Math.min(b.methods / Math.max(maxMethods * 0.6, 1), 1)
+  const accent = useMemo(() => accentFor(b.package), [b.package])
+  const capH = capFor(b)
+
+  const geo = useMemo(() => new THREE.BoxGeometry(b.w, b.h, b.w), [b.w, b.h])
+  const edgesGeo = useMemo(() => new THREE.EdgesGeometry(geo), [geo])
+  const capGeo = useMemo(() => (capH ? new THREE.BoxGeometry(b.w * 0.56, capH, b.w * 0.56) : null), [capH, b.w])
 
   const materials = useMemo(() => {
     const tint =
-      mode === 'faded' ? '#2e2e34' :
-      mode === 'lit' ? '#ffffff' :
-      mode === 'district' ? '#d9d9de' : '#a8a8b0'
+      mode === 'faded' ? '#2b2b34' :
+      mode === 'lit' ? '#f4f2ea' :
+      mode === 'district' ? '#c9c9d4' : '#8d8d99'
 
     if (isGlass) {
-      const glass = new THREE.MeshBasicMaterial({
-        color: mode === 'faded' ? '#14181f' : GLASS,
+      return new THREE.MeshPhysicalMaterial({
+        color: mode === 'faded' ? '#111722' : GLASS,
         transparent: true,
-        opacity: mode === 'faded' ? 0.25 : mode === 'lit' ? 0.85 : 0.55,
+        opacity: mode === 'faded' ? 0.2 : mode === 'lit' ? 0.85 : 0.5,
+        roughness: 0.18,
+        metalness: 0.25,
+        emissive: accent,
+        emissiveIntensity: mode === 'faded' ? 0.04 : mode === 'lit' ? 0.55 : 0.22,
+        clearcoat: 0.5,
+        clearcoatRoughness: 0.3,
       })
-      return [glass, glass, glass, glass, glass, glass]
     }
 
     const tex = facadeFor(litRatio, b.name.length, b.w, b.h)
-    const side = new THREE.MeshBasicMaterial({ map: tex, color: tint, transparent: mode === 'faded', opacity: mode === 'faded' ? 0.35 : 1 })
-    const roof = new THREE.MeshBasicMaterial({ color: mode === 'faded' ? '#0d0d10' : ROOF })
+    const boost = mode === 'faded' ? 0.18 : mode === 'lit' ? 1.7 : 1
+    const side = new THREE.MeshStandardMaterial({
+      map: tex,
+      color: tint,
+      roughness: 0.82,
+      metalness: 0.08,
+      emissive: '#fff3d6',
+      emissiveMap: tex,
+      emissiveIntensity: (0.55 + litRatio * 0.7) * boost,
+      transparent: mode === 'faded',
+      opacity: mode === 'faded' ? 0.4 : 1,
+    })
+    const roof = new THREE.MeshStandardMaterial({
+      color: mode === 'faded' ? '#0d0d10' : ROOF,
+      roughness: 0.9,
+      metalness: 0.05,
+    })
     return [side, side, roof, roof, side, side]
-  }, [mode, isGlass, litRatio, b])
+  }, [mode, isGlass, litRatio, b, accent])
 
   return (
-    <group position={[b.x, 0, b.z]}>
+    <group position={[b.x, 0, b.z]} rotation-y={b.rot ?? 0}>
       <mesh
         position={[0, b.h / 2, 0]}
+        geometry={geo}
         material={materials}
+        castShadow
+        receiveShadow
         onPointerOver={e => { e.stopPropagation(); onHover(b) }}
         onPointerOut={e => { e.stopPropagation(); onHover(null) }}
         onClick={e => { e.stopPropagation(); onSelect(b) }}
-      >
-        <boxGeometry args={[b.w, b.h, b.w]} />
-      </mesh>
+      />
 
-      {/* blueprint: contorno de arame no hover/seleção — a assinatura Serra */}
+      {capGeo && (
+        <mesh position={[0, b.h + capH / 2, 0]} geometry={capGeo} castShadow receiveShadow>
+          <meshStandardMaterial color={mode === 'faded' ? '#0d0d10' : ROOF} roughness={0.85} metalness={0.1} />
+        </mesh>
+      )}
+
+      {/* contorno LED — cor do bairro, sempre visível, mais forte no hover */}
+      {!isGlass && mode !== 'faded' && (
+        <lineSegments position={[0, b.h / 2, 0]} geometry={edgesGeo}>
+          <lineBasicMaterial color={accent} transparent opacity={mode === 'lit' ? 0.95 : 0.25} />
+        </lineSegments>
+      )}
+
+      {/* blueprint: contorno de arame branco no hover/seleção — a assinatura */}
       {mode === 'lit' && (
         <>
-          <mesh position={[0, b.h / 2, 0]} scale={1.045}>
-            <boxGeometry args={[b.w, b.h, b.w]} />
+          <mesh position={[0, b.h / 2, 0]} scale={1.045} geometry={geo}>
             <meshBasicMaterial wireframe transparent color={INK} opacity={0.9} />
           </mesh>
-          <Html position={[0, b.h + 0.5, 0]} center distanceFactor={16} style={{ pointerEvents: 'none' }}>
+          <Html position={[0, b.h + capH + 0.5, 0]} center distanceFactor={16} style={{ pointerEvents: 'none' }}>
             <div style={{
               fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: INK,
               whiteSpace: 'nowrap', textShadow: '0 0 6px #0a0a0a, 0 0 14px #0a0a0a',
@@ -78,30 +125,33 @@ function Building({ b, maxMethods, mode, onHover, onSelect }) {
   )
 }
 
-/* antena com luz vermelha piscando nos três mais altos */
+/* antena com luz vermelha piscando nos três mais altos — e um ponto de
+   luz de verdade, pra pingar cor no que está por perto */
 function Antenna({ b }) {
   const lamp = useRef()
+  const topY = b.h + capFor(b)
   useFrame(({ clock }) => {
     if (lamp.current) lamp.current.material.opacity = 0.35 + Math.abs(Math.sin(clock.elapsedTime * 1.4)) * 0.65
   })
   return (
-    <group position={[b.x, b.h, b.z]}>
+    <group position={[b.x, topY, b.z]}>
       <mesh position={[0, 0.35, 0]}>
         <cylinderGeometry args={[0.015, 0.015, 0.7, 4]} />
-        <meshBasicMaterial color={MUTED} />
+        <meshStandardMaterial color={MUTED} roughness={0.5} metalness={0.4} />
       </mesh>
       <mesh ref={lamp} position={[0, 0.72, 0]}>
         <sphereGeometry args={[0.05, 6, 6]} />
         <meshBasicMaterial color="#ff5f57" transparent />
       </mesh>
+      <pointLight position={[0, 0.72, 0]} color="#ff5f57" intensity={1.4} distance={3.2} />
     </group>
   )
 }
 
 function Stars({ radius }) {
   const positions = useMemo(() => {
-    const arr = new Float32Array(240 * 3)
-    for (let i = 0; i < 240; i++) {
+    const arr = new Float32Array(320 * 3)
+    for (let i = 0; i < 320; i++) {
       const a = Math.random() * Math.PI * 2
       const r = radius * (0.6 + Math.random() * 0.9)
       arr[i * 3] = Math.cos(a) * r
@@ -113,30 +163,147 @@ function Stars({ radius }) {
   return (
     <points>
       <bufferGeometry>
-        <bufferAttribute attach="attributes-position" count={240} array={positions} itemSize={3} />
+        <bufferAttribute attach="attributes-position" count={320} array={positions} itemSize={3} />
       </bufferGeometry>
-      <pointsMaterial color={INK} size={0.06} sizeAttenuation transparent opacity={0.5} />
+      <pointsMaterial color={INK} size={0.06} sizeAttenuation transparent opacity={0.55} />
     </points>
   )
 }
 
-function District({ d, lit, onHover }) {
+/* céu em gradiente — negro profundo em cima, resquício quente de
+   poluição luminosa no horizonte */
+function SkyDome({ radius }) {
+  const uniforms = useMemo(() => ({
+    topColor: { value: new THREE.Color('#05060f') },
+    bottomColor: { value: new THREE.Color('#1c1428') },
+    offset: { value: radius * 0.02 },
+    exponent: { value: 0.42 },
+  }), [radius])
+  return (
+    <mesh scale={[radius, radius, radius]}>
+      <sphereGeometry args={[1, 48, 32]} />
+      <shaderMaterial
+        uniforms={uniforms}
+        side={THREE.BackSide}
+        fog={false}
+        vertexShader={`
+          varying vec3 vWorldPosition;
+          void main() {
+            vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+            vWorldPosition = worldPosition.xyz;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `}
+        fragmentShader={`
+          uniform vec3 topColor;
+          uniform vec3 bottomColor;
+          uniform float offset;
+          uniform float exponent;
+          varying vec3 vWorldPosition;
+          void main() {
+            float h = normalize(vWorldPosition + vec3(0.0, offset, 0.0)).y;
+            gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+          }
+        `}
+      />
+    </mesh>
+  )
+}
+
+/* lua fria (direcional, com sombra) + hemisfério de céu/chão — o que
+   dá volume real às fachadas, luz e sombra por face */
+function Lighting({ camDist }) {
+  return (
+    <>
+      <hemisphereLight args={['#2a3355', '#05050a', 0.6]} />
+      <ambientLight intensity={0.14} color="#3b4a6b" />
+      <directionalLight
+        position={[camDist * 0.5, camDist * 0.95, camDist * 0.35]}
+        intensity={1.05}
+        color="#bcd0ff"
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-camDist * 1.2}
+        shadow-camera-right={camDist * 1.2}
+        shadow-camera-top={camDist * 1.2}
+        shadow-camera-bottom={-camDist * 1.2}
+        shadow-camera-near={1}
+        shadow-camera-far={camDist * 3.2}
+        shadow-bias={-0.0018}
+      />
+    </>
+  )
+}
+
+function Ground({ radius }) {
+  return (
+    <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, 0]} receiveShadow>
+      <circleGeometry args={[radius, 48]} />
+      <meshStandardMaterial color="#08080c" roughness={1} metalness={0} />
+    </mesh>
+  )
+}
+
+/* avenidas orgânicas — curvas suaves ligando o centro dos bairros,
+   um caminho de luz por baixo do skyline */
+function RoadNetwork({ roads }) {
+  const tubes = useMemo(() => roads.map((r, i) => {
+    const a = new THREE.Vector3(r.a[0], 0.04, r.a[1])
+    const c = new THREE.Vector3(r.b[0], 0.04, r.b[1])
+    const dir = new THREE.Vector3().subVectors(c, a)
+    const len = dir.length() || 1
+    const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize()
+    const sign = i % 2 === 0 ? 1 : -1
+    const mid = a.clone().add(c).multiplyScalar(0.5).addScaledVector(perp, len * 0.1 * sign)
+    const curve = new THREE.CatmullRomCurve3([a, mid, c])
+    return {
+      geo: new THREE.TubeGeometry(curve, Math.max(8, Math.round(len * 3)), 0.05, 6, false),
+      color: i % 2 === 0 ? '#ffbd2e' : '#5ad9ff',
+    }
+  }), [roads])
+
   return (
     <group>
+      {tubes.map((t, i) => (
+        <mesh key={i} geometry={t.geo} receiveShadow>
+          <meshStandardMaterial color="#050505" emissive={t.color} emissiveIntensity={1.5} roughness={0.7} metalness={0.1} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+function District({ d, lit, onHover }) {
+  const accent = useMemo(() => accentFor(d.name), [d.name])
+  const glow = useMemo(() => glowTexture(), [])
+  const glowScale = Math.max(d.w, d.d) * 1.5
+
+  return (
+    <group position={[d.x, 0, d.z]}>
       <mesh
-        position={[d.x + d.w / 2, 0.01, d.z + d.d / 2]}
+        position={[0, 0.015, 0]}
         rotation-x={-Math.PI / 2}
         onPointerOver={() => onHover(d.name)}
         onPointerOut={() => onHover(null)}
       >
         <planeGeometry args={[d.w, d.d]} />
-        <meshBasicMaterial wireframe transparent color={lit ? MUTED : LINE} opacity={lit ? 0.8 : 0.55} />
+        <meshBasicMaterial wireframe transparent color={lit ? accent : LINE} opacity={lit ? 0.85 : 0.4} />
       </mesh>
+
+      {/* plasma do quarteirão — halo de poluição luminosa colorido */}
+      <mesh position={[0, 0.006, 0]} rotation-x={-Math.PI / 2} scale={[glowScale, glowScale, 1]}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial
+          map={glow} color={accent} transparent opacity={lit ? 0.4 : 0.14}
+          blending={THREE.AdditiveBlending} depthWrite={false}
+        />
+      </mesh>
+
       {d.buildings.length >= 3 && (
-        <Html position={[d.x + 0.2, 0.02, d.z + d.d + 0.15]} distanceFactor={26} style={{ pointerEvents: 'none' }}>
+        <Html position={[-d.w / 2 + 0.2, 0.02, d.d / 2 + 0.15]} distanceFactor={26} style={{ pointerEvents: 'none' }}>
           <div style={{
             fontFamily: "'JetBrains Mono', monospace", fontSize: 10,
-            letterSpacing: '0.14em', color: lit ? MUTED : '#3a3a38', whiteSpace: 'nowrap',
+            letterSpacing: '0.14em', color: lit ? accent : '#3a3a38', whiteSpace: 'nowrap',
           }}>
             {d.name}
           </div>
@@ -154,7 +321,7 @@ export default function City({ project, selected, onSelect }) {
   const all = useMemo(() => city.districts.flatMap(d => d.buildings), [city])
   const maxMethods = useMemo(() => Math.max(...all.map(b => b.methods), 1), [all])
   const tallest = useMemo(() => [...all].sort((a, b) => b.h - a.h).slice(0, 3), [all])
-  const camDist = Math.max(city.span * 0.9, 14)
+  const camDist = Math.max(city.span * 0.72, 12)
 
   const focusPkg = hoverB?.package ?? hoverPkg ?? (selected ? selected.package : null)
 
@@ -166,14 +333,18 @@ export default function City({ project, selected, onSelect }) {
 
   return (
     <Canvas
+      shadows
       camera={{ position: [camDist * 0.7, camDist * 0.55, camDist * 0.7], fov: 40 }}
       onPointerMissed={() => onSelect(null)}
-      style={{ background: '#0a0a0a' }}
     >
-      <fog attach="fog" args={['#0a0a0a', camDist * 0.8, camDist * 2.4]} />
+      <color attach="background" args={['#05060b']} />
+      <fogExp2 attach="fog" args={['#0a0a14', 1.5 / camDist]} />
 
+      <SkyDome radius={Math.min(camDist * 6, 900)} />
+      <Lighting camDist={camDist} />
+      <Ground radius={camDist * 2.6} />
       <Stars radius={camDist} />
-      <gridHelper args={[Math.ceil(city.span * 2.4), Math.ceil(city.span * 1.2), '#141413', '#101010']} />
+      <RoadNetwork roads={city.roads} />
 
       {city.districts.map(d => (
         <District key={d.name} d={d} lit={focusPkg === d.name} onHover={setHoverPkg} />
@@ -191,10 +362,14 @@ export default function City({ project, selected, onSelect }) {
         dampingFactor={0.07}
         rotateSpeed={0.5}
         minDistance={4}
-        maxDistance={camDist * 2}
+        maxDistance={camDist * 2.4}
         maxPolarAngle={Math.PI / 2 - 0.04}
         target={[0, 0.5, 0]}
       />
+
+      <EffectComposer multisampling={0}>
+        <Bloom luminanceThreshold={0.22} luminanceSmoothing={0.85} intensity={0.9} radius={0.55} mipmapBlur />
+      </EffectComposer>
     </Canvas>
   )
 }

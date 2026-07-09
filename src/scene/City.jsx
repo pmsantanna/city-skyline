@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, Html, Billboard } from '@react-three/drei'
-import { EffectComposer, Bloom } from '@react-three/postprocessing'
+import { EffectComposer, Bloom, SSAO } from '@react-three/postprocessing'
+import { BlendFunction } from 'postprocessing'
 import * as THREE from 'three'
 import { buildCity } from './cityLayout'
 import { facadeFor } from './facade'
@@ -59,15 +60,17 @@ function Building({ b, maxMethods, mode, onHover, onSelect }) {
     }
 
     const tex = facadeFor(litRatio, b.id, b.w, b.h)
-    const boost = mode === 'faded' ? 0.18 : mode === 'lit' ? 1.7 : 1
+    const boost = mode === 'faded' ? 0.18 : mode === 'lit' ? 1.5 : 1
     const side = new THREE.MeshStandardMaterial({
       map: tex,
       color: tint,
-      roughness: 0.82,
-      metalness: 0.08,
+      roughness: 0.85,
+      metalness: 0.06,
       emissive: '#fff3d6',
       emissiveMap: tex,
-      emissiveIntensity: (0.55 + litRatio * 0.7) * boost,
+      // moderado — janela ainda brilha, mas sem afogar o sombreamento
+      // direcional da fachada (senão toda face fica igualmente "acesa")
+      emissiveIntensity: (0.32 + litRatio * 0.42) * boost,
       transparent: mode === 'faded',
       opacity: mode === 'faded' ? 0.4 : 1,
     })
@@ -215,11 +218,14 @@ function SkyDome({ radius }) {
 function Lighting({ camDist }) {
   return (
     <>
-      <hemisphereLight args={['#2a3355', '#05050a', 0.6]} />
-      <ambientLight intensity={0.14} color="#3b4a6b" />
+      <hemisphereLight args={['#2a3355', '#05050a', 0.42]} />
+      <ambientLight intensity={0.1} color="#3b4a6b" />
+      {/* azimute bem diferente do da câmera (que fica a 45°) — luz rasante
+          de lado, pra sobrar face clara e face em sombra em cada prédio,
+          em vez do "flash de câmera" que achatava tudo */}
       <directionalLight
-        position={[camDist * 0.5, camDist * 0.95, camDist * 0.35]}
-        intensity={1.05}
+        position={[camDist * 0.15, camDist * 0.62, -camDist * 0.85]}
+        intensity={1.5}
         color="#bcd0ff"
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -230,6 +236,12 @@ function Lighting({ camDist }) {
         shadow-camera-near={1}
         shadow-camera-far={camDist * 3.2}
         shadow-bias={-0.0018}
+      />
+      {/* fill fraco do lado oposto, só pra face em sombra não virar breu */}
+      <directionalLight
+        position={[-camDist * 0.6, camDist * 0.3, camDist * 0.5]}
+        intensity={0.22}
+        color="#4a5a8a"
       />
     </>
   )
@@ -409,7 +421,19 @@ export default function City({ project, selected, onSelect }) {
         target={[0, 1.4, 0]}
       />
 
-      <EffectComposer multisampling={0}>
+      <EffectComposer multisampling={0} enableNormalPass>
+        <SSAO
+          blendFunction={BlendFunction.MULTIPLY}
+          samples={16}
+          radius={2.4}
+          intensity={22}
+          luminanceInfluence={0.4}
+          bias={0.045}
+          worldDistanceThreshold={1.6}
+          worldDistanceFalloff={0.4}
+          worldProximityThreshold={1.2}
+          worldProximityFalloff={0.6}
+        />
         <Bloom luminanceThreshold={0.22} luminanceSmoothing={0.85} intensity={0.9} radius={0.55} mipmapBlur />
       </EffectComposer>
     </Canvas>

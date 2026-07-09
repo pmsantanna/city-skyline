@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
-import { OrbitControls, Html, Billboard } from '@react-three/drei'
+import { OrbitControls, Html, Billboard, Environment, Lightformer, MeshReflectorMaterial, SoftShadows } from '@react-three/drei'
 import { EffectComposer, Bloom, SSAO } from '@react-three/postprocessing'
 import { BlendFunction } from 'postprocessing'
 import * as THREE from 'three'
@@ -247,11 +247,39 @@ function Lighting({ camDist }) {
   )
 }
 
+/* asfalto molhado — reflexo baixo e borrado dos prédios/neon no chão,
+   não um espelho: mixBlur/roughness altos seguram o reflexo discreto */
+/* ambiente procedural (sem HDRI de rede — só painéis de luz coloridos
+   capturados uma vez num cubemap local) pra vidro e metal terem algo
+   de verdade pra refletir, em vez de reflexo preto chapado */
+function CityEnvironment() {
+  return (
+    <Environment resolution={64} frames={1}>
+      <Lightformer form="rect" intensity={2.4} color="#bcd0ff" position={[0, 6, 0]} scale={[10, 10, 1]} rotation-x={Math.PI / 2} />
+      <Lightformer form="rect" intensity={1.8} color="#ffbd2e" position={[8, 2, -4]} scale={[6, 4, 1]} rotation-y={-Math.PI / 4} />
+      <Lightformer form="rect" intensity={1.8} color="#5ad9ff" position={[-8, 2, 4]} scale={[6, 4, 1]} rotation-y={Math.PI / 4} />
+      <Lightformer form="ring" intensity={1.2} color="#b98bff" position={[0, 1, -10]} scale={5} />
+    </Environment>
+  )
+}
+
 function Ground({ radius }) {
   return (
     <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, 0]} receiveShadow>
-      <circleGeometry args={[radius, 48]} />
-      <meshStandardMaterial color="#08080c" roughness={1} metalness={0} />
+      <circleGeometry args={[radius, 64]} />
+      <MeshReflectorMaterial
+        resolution={512}
+        mirror={0.28}
+        mixBlur={9}
+        mixStrength={1.3}
+        blur={[280, 110]}
+        roughness={0.92}
+        metalness={0.15}
+        depthScale={0.6}
+        minDepthThreshold={0.85}
+        maxDepthThreshold={1.4}
+        color="#07070b"
+      />
     </mesh>
   )
 }
@@ -392,8 +420,10 @@ export default function City({ project, selected, onSelect }) {
     >
       <color attach="background" args={['#05060b']} />
       <fogExp2 attach="fog" args={['#100e1c', 1.65 / camDist]} />
+      <SoftShadows size={18} samples={12} focus={0.6} />
 
       <SkyDome radius={Math.min(camDist * 6, 900)} />
+      <CityEnvironment />
       <Lighting camDist={camDist} />
       <Ground radius={camDist * 2.6} />
       <Stars radius={camDist} />

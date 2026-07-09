@@ -12,12 +12,12 @@
       bairros com curvas suaves — as avenidas que depois viram neon.
    ══════════════════════════════════════════════════════════════════ */
 
-const GAP = 0.5           // rua entre edifícios
-const STREET = 1.5        // avenida entre quarteirões
-const PLOT_PAD = 0.8       // calçada do quarteirão
+const GAP = 0.55          // rua entre edifícios
+const STREET = 1.7        // avenida entre quarteirões
+const PLOT_PAD = 0.9       // calçada do quarteirão
 
-export const footprintOf = c => Math.min(0.5 + Math.sqrt(c.methods) * 0.22, 2.6)
-export const heightOf = c => Math.min(0.25 + c.lines / 70, 7.5)
+export const footprintOf = c => Math.min(0.65 + Math.sqrt(c.methods) * 0.27, 3.3)
+export const heightOf = c => Math.min(0.4 + c.lines / 52, 11.5)
 
 /* empacota itens (cada um com raio .r) ao redor da origem, espiralando
    para fora até achar um ponto sem colisão — cidade cresce orgânica

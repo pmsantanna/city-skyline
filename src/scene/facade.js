@@ -13,10 +13,10 @@ const CELL_W = 10, CELL_H = 14
 const WIN_W = 5, WIN_H = 7
 
 const FACADE = '#0d0d12'
-const WARM = '#ffd9a0'
+const WARM = '#ffdcab'
 const COOL = '#cfe6ff'
-const DIM_LIT = '#4a4a3c'
-const OFF = '#191920'
+const DIM_LIT = '#544f3a'
+const OFF = '#232330'
 
 const cache = new Map()
 

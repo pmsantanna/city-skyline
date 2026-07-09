@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
-import { OrbitControls, Html } from '@react-three/drei'
+import { OrbitControls, Html, Billboard } from '@react-three/drei'
 import { EffectComposer, Bloom } from '@react-three/postprocessing'
 import * as THREE from 'three'
 import { buildCity } from './cityLayout'
@@ -26,7 +26,7 @@ const GLASS = '#2a3444'
 
 /* prédios altos ganham um recuo no topo — silhueta escalonada,
    não caixa única */
-const capFor = b => (b.kind !== 'interface' && b.h > 4 ? b.h * 0.16 : 0)
+const capFor = b => (b.kind !== 'interface' && b.h > 5 ? b.h * 0.15 : 0)
 
 function Building({ b, maxMethods, mode, onHover, onSelect }) {
   const isGlass = b.kind === 'interface'
@@ -58,7 +58,7 @@ function Building({ b, maxMethods, mode, onHover, onSelect }) {
       })
     }
 
-    const tex = facadeFor(litRatio, b.name.length, b.w, b.h)
+    const tex = facadeFor(litRatio, b.id, b.w, b.h)
     const boost = mode === 'faded' ? 0.18 : mode === 'lit' ? 1.7 : 1
     const side = new THREE.MeshStandardMaterial({
       map: tex,
@@ -244,6 +244,47 @@ function Ground({ radius }) {
   )
 }
 
+/* névoa baixa e difusa — nuvens de neblina viradas pra câmera,
+   espalhadas rasteiras pela cidade, subindo até a metade dos prédios
+   mais altos. Mais alta e mais difusa que um fog de distância comum. */
+function GroundFog({ span, color }) {
+  const tex = useMemo(() => glowTexture(), [])
+  const puffs = useMemo(() => {
+    const arr = []
+    const n = Math.max(10, Math.round(span * 0.4))
+    let s = 4242
+    const rand = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+    for (let i = 0; i < n; i++) {
+      const a = rand() * Math.PI * 2
+      const r = rand() * span * 0.55
+      arr.push({
+        x: Math.cos(a) * r,
+        z: Math.sin(a) * r,
+        y: 0.15 + rand() * 1.7,
+        scale: span * (0.09 + rand() * 0.15),
+        opacity: 0.045 + rand() * 0.075,
+      })
+    }
+    return arr
+  }, [span])
+
+  return (
+    <group>
+      {puffs.map((p, i) => (
+        <Billboard key={i} position={[p.x, p.y, p.z]}>
+          <mesh scale={[p.scale, p.scale, 1]} renderOrder={5}>
+            <planeGeometry args={[1, 1]} />
+            <meshBasicMaterial
+              map={tex} color={color} transparent opacity={p.opacity}
+              depthWrite={false} fog={false}
+            />
+          </mesh>
+        </Billboard>
+      ))}
+    </group>
+  )
+}
+
 /* avenidas orgânicas — curvas suaves ligando o centro dos bairros,
    um caminho de luz por baixo do skyline */
 function RoadNetwork({ roads }) {
@@ -334,16 +375,17 @@ export default function City({ project, selected, onSelect }) {
   return (
     <Canvas
       shadows
-      camera={{ position: [camDist * 0.7, camDist * 0.55, camDist * 0.7], fov: 40 }}
+      camera={{ position: [camDist * 0.72, camDist * 0.62, camDist * 0.72], fov: 42 }}
       onPointerMissed={() => onSelect(null)}
     >
       <color attach="background" args={['#05060b']} />
-      <fogExp2 attach="fog" args={['#0a0a14', 1.5 / camDist]} />
+      <fogExp2 attach="fog" args={['#100e1c', 1.65 / camDist]} />
 
       <SkyDome radius={Math.min(camDist * 6, 900)} />
       <Lighting camDist={camDist} />
       <Ground radius={camDist * 2.6} />
       <Stars radius={camDist} />
+      <GroundFog span={city.span} color="#241f38" />
       <RoadNetwork roads={city.roads} />
 
       {city.districts.map(d => (
@@ -364,7 +406,7 @@ export default function City({ project, selected, onSelect }) {
         minDistance={4}
         maxDistance={camDist * 2.4}
         maxPolarAngle={Math.PI / 2 - 0.04}
-        target={[0, 0.5, 0]}
+        target={[0, 1.4, 0]}
       />
 
       <EffectComposer multisampling={0}>
